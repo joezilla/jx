@@ -77,7 +77,7 @@ footprint), `list_machine_profiles`, `list_machine_instances`.
 builds, a self-checksum:
 
 ```
-JX/8080 Version 0.9 ged6170c+ 260821.0154
+JX/8080 Version 0.10 ged6170c+ 260821.0154
 SIO 11/10 RX=01 TX=02 6850  CK=4463
 ```
 

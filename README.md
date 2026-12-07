@@ -70,7 +70,7 @@ values are hexadecimal.
 Scanning: *************
 Memory: 54KB
 
-JX/8080 Version 0.9 gf6c005f+ 260826.1448
+JX/8080 Version 0.10 gf6c005f+ 260826.1448
 SIO 11/10 RX=01 TX=02 6850  CK=410F
 Video: VDM-1 64x16 at CC00
 
@@ -355,7 +355,7 @@ question that actually comes up when burning an EPROM or uploading to a
 virtual machine: *are these the bytes I just built?*
 
 ```
-JX/8080 Version 0.9 ged6170c+ 260821.0154
+JX/8080 Version 0.10 ged6170c+ 260821.0154
 SIO 11/10 RX=01 TX=02 6850  CK=4463
 ```
 
@@ -370,7 +370,7 @@ SIO 11/10 RX=01 TX=02 6850  CK=4463
 
 ```
 $ make CONFIG=config.mk.rom
-  Build:      0.9 ged6170c+ 260821.0154
+  Build:      0.10 ged6170c+ 260821.0154
   Checksum:   4463  (banner shows CK=)
 ```
 
@@ -416,7 +416,7 @@ OpenAPI docs at `/api/docs`.
 A healthy boot on the profile above:
 
 ```
-JX/8080 Version 0.9
+JX/8080 Version 0.10
 SIO 11/10 RX=01 TX=02 6850
 Video: VDM-1 64x16 at CC00
   E000-F3EE  Monitor

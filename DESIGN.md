@@ -1,6 +1,6 @@
 # JX Monitor -- Design Specification
 
-## Version 0.4
+## Version 0.10
 
 This document defines the architecture of JX, an interactive machine-language monitor for Intel 8080 computers.
 
@@ -373,6 +373,7 @@ src/
 | 0.2 | 2026-01-31 | Added CCP, BDOS, assembly library |
 | 0.3 | 2026-02-13 | Rewrite as flat monitor OS; removed CP/M layers |
 | 0.4 | 2026-02-19 | Added I/O port commands (in/out), Intel HEX loader, VDM-1 video |
+| 0.10 | 2026-12-07 | VDM-1: VT52 escapes, `^Z`, block cursor; ROM jump table exports the video driver (BIOS_BASE+15/+18) for CP/M; ROM data segment at CB00H |
 
 ---
 
