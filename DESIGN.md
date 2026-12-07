@@ -248,7 +248,7 @@ All addresses and byte values are entered in hexadecimal. The parser accepts 1-4
 | Routine | Function |
 |---------|----------|
 | V_INIT | Reset the VDM-1 control port, then V_CLEAR |
-| V_PUTCH | Write character at cursor, advance cursor, handle CR/LF/BS/TAB, `^Z` and VT52 escapes |
+| V_PUTCH | Write character at cursor, advance cursor, handle CR/LF/BS/TAB, VT52 escapes and ADM-3A codes |
 | V_SCROLL | Copy 15 rows up (960 bytes), clear row 16 |
 | V_CLEAR | Fill framebuffer with spaces, home and draw the cursor, cancel any pending escape |
 
@@ -256,8 +256,9 @@ The cursor is a framebuffer pointer (`V_PTR`): column = `L AND 3FH`, CR = `L AND
 needs the VDM-1's fixed 64-column geometry and a 64-byte-aligned `VIDEO_BASE`. The cell under the
 cursor has bit 7 set (inverse video). V_PUTCH clears that bit on entry and sets it again on exit.
 Escape state is one byte (`V_ESC`): 0 = none, `1BH` = ESC seen, `'Y'` = row byte next, `'Z'` =
-column byte next. Handled: `ESC Y r c`, `ESC H`, `ESC E`, `ESC J`, `ESC K`; other `ESC x` pairs are
-swallowed. The driver was ported from the lifeboat-vdm Lifeboat CP/M USER AREA.
+column byte next. Handled: `ESC Y r c` and its ADM-3A twin `ESC = r c`, `ESC H`, `ESC E`, `ESC J`,
+`ESC K`; other `ESC x` pairs are swallowed. ADM-3A single-byte codes: `^Z` (clear, home), `^K` (up,
+none past the top), `^L` (non-destructive right, wraps and scrolls), `^^` (home). The driver was ported from the lifeboat-vdm Lifeboat CP/M USER AREA.
 
 ### 6.3 Conditional Compilation
 
@@ -373,7 +374,7 @@ src/
 | 0.2 | 2026-01-31 | Added CCP, BDOS, assembly library |
 | 0.3 | 2026-02-13 | Rewrite as flat monitor OS; removed CP/M layers |
 | 0.4 | 2026-02-19 | Added I/O port commands (in/out), Intel HEX loader, VDM-1 video |
-| 0.10 | 2026-12-07 | VDM-1: VT52 escapes, `^Z`, block cursor; ROM jump table exports the video driver (BIOS_BASE+15/+18) for CP/M; ROM data segment at CB00H |
+| 0.10 | 2026-12-07 | VDM-1: VT52 escapes and ADM-3A codes, block cursor; ROM jump table exports the video driver (BIOS_BASE+15/+18) for CP/M; ROM data segment at CB00H |
 
 ---
 

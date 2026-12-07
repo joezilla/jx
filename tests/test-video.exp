@@ -162,7 +162,31 @@ assert_eq [cell 15 0]     "A0"  "Cursor lands at column 0 of a blank last row"
 assert_eq [cell 15 63]    "20"  "Last row is blank after the scroll"
 
 #--------------------------------------------------------
-# Run 3: the ROM jump-table entries for an external OS
+# Run 3: the ADM-3A control set
+#--------------------------------------------------------
+set s {}
+lappend s 0x1A
+set s [concat $s [str "AB"] 0x0B [str "C"]]             ;# ^K on the top row: no move
+set s [concat $s 0x1E [str "h"]]                        ;# ^^ homes
+set s [concat $s $ESC 61 [rc 5 10] [str "X"]]           ;# ESC = 5,10
+set s [concat $s 0x0B [str "U"]]                        ;# ^K: up one row
+set s [concat $s 0x0C 0x0C [str "R"]]                   ;# ^L ^L: right two
+set s [concat $s $ESC 61 [rc 10 0] [str "KEEP"]]
+set s [concat $s $ESC 61 [rc 10 0] 0x0C 0x0C [str "e"]] ;# ^L doesn't erase
+set s [concat $s $ESC 61 [rc 8 63] 0x0C [str "W"]]      ;# ^L wraps at the edge
+run_string $s
+
+assert_eq [row_text 0 4]  "hBC " "^K on the top row stays put; ^^ homes"
+assert_eq [cell 5 10]     "58"  "ESC = 5,10 places X"
+assert_eq [cell 4 11]     "55"  "^K moves up one row"
+assert_eq [cell 4 14]     "52"  "^L moves right without writing"
+assert_eq [cell 4 12]     "20"  "^L leaves skipped cells alone"
+assert_eq [row_text 10 5] "KEeP " "^L is non-destructive"
+assert_eq [cell 8 63]     "20"  "^L at the last column writes nothing"
+assert_eq [cell 9 0]      "57"  "^L wraps to the next row"
+
+#--------------------------------------------------------
+# Run 4: the ROM jump-table entries for an external OS
 #--------------------------------------------------------
 # ROM-layout builds only (BIOS_BASE > 0), e.g. config.mk.sim.rom.
 # BJMP_VINIT then BJMP_VOUT with C='Q'; BC, DE and HL must come

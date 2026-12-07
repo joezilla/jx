@@ -241,17 +241,22 @@ The 8251 and 6850 have opposite RX/TX mask bit assignments. Both are auto-initia
 - Processor Technology VDM-1 (optional, enabled by default)
 - 64 columns x 16 rows, memory-mapped at CC00H-CFFFH by default (`VIDEO_BASE`)
 - Software scrolling, block cursor (inverse video), `^Z` clears the screen
-- VT52/H19 escape sequences, so a remote host seen through `term` can drive the screen:
+- VT52/H19 and Lear Siegler ADM-3A control codes, both always active, so a remote host seen through `term` (or a CP/M program set up for either terminal) can drive the screen:
 
-  | Sequence | Action |
-  |---|---|
-  | `ESC Y` row+32 col+32 | Move the cursor (a row past 15 goes to row 15; a column past 63 leaves the cursor at column 0) |
-  | `ESC H` | Home |
-  | `ESC E` | Clear the screen and home |
-  | `ESC J` | Erase to end of screen |
-  | `ESC K` | Erase to end of line |
+  | Sequence | Terminal | Action |
+  |---|---|---|
+  | `ESC Y` row+32 col+32 | VT52 | Move the cursor (a row past 15 goes to row 15; a column past 63 leaves the cursor at column 0) |
+  | `ESC =` row+32 col+32 | ADM-3A | Same as `ESC Y` |
+  | `ESC H` | VT52 | Home |
+  | `ESC E` | VT52 | Clear the screen and home |
+  | `ESC J` | VT52 | Erase to end of screen |
+  | `ESC K` | VT52 | Erase to end of line |
+  | `^Z` (1AH) | ADM-3A | Clear the screen and home |
+  | `^K` (0BH) | ADM-3A | Cursor up (no move on the top row) |
+  | `^L` (0CH) | ADM-3A | Cursor right without erasing (wraps and scrolls like a printed character) |
+  | `^^` (1EH) | ADM-3A | Home |
 
-  Other `ESC x` pairs are swallowed. VT100/ANSI (`ESC [`) is not supported.
+  BS, LF and CR behave the same in both. Other `ESC x` pairs are swallowed. VT100/ANSI (`ESC [`) is not supported.
 - All monitor output goes to both serial and video simultaneously
 
 ### ROM / EPROM Builds

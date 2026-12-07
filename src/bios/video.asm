@@ -9,16 +9,23 @@
 ; directly). No hardware scrolling - software scroll.
 ;
 ; Handles printable characters (wrap at column 64), CR,
-; LF, BS, TAB (every 8 columns), ^Z (1AH: clear screen
-; and home), a block cursor (bit 7 = inverse video on the
-; cursor cell), and the VT52/H19 escape sequences:
+; LF, BS, TAB (every 8 columns), a block cursor (bit 7 =
+; inverse video on the cursor cell), and both the VT52/H19
+; and the Lear Siegler ADM-3A control sets:
 ;
-;   ESC Y row+32 col+32   Cursor to row, col
+;   ESC Y row+32 col+32   Cursor to row, col (VT52)
+;   ESC = row+32 col+32   Cursor to row, col (ADM-3A)
 ;   ESC H                 Home
 ;   ESC E                 Clear screen and home
 ;   ESC J                 Erase to end of screen
 ;   ESC K                 Erase to end of line
+;   ^Z (1AH)              Clear screen and home (ADM-3A)
+;   ^K (0BH)              Cursor up, none past the top
+;   ^L (0CH)              Cursor right, non-destructive
+;                         (wraps and scrolls like a char)
+;   ^^ (1EH)              Home (ADM-3A)
 ;
+; The two sets don't overlap, so both are always active.
 ; Other ESC x pairs are swallowed. A row past the bottom
 ; goes to the last row; a column past the right edge
 ; leaves the cursor at column 0 of the addressed row, so
@@ -124,8 +131,8 @@ V_CLEAR:
 ; V_PUTCH - Write character at cursor, advance cursor
 ;========================================================
 ; Input:  A = character (bit 7 is ignored)
-; Handles: printable characters, CR, LF, BS, TAB, ^Z and
-;          the VT52 escapes listed in the header.
+; Handles: printable characters, CR, LF, BS, TAB and the
+;          VT52 and ADM-3A codes listed in the header.
 ; Destroys: A, B, C, D, E, H, L
 ;========================================================
 V_PUTCH:
@@ -156,6 +163,12 @@ V_PUTCH:
         JZ      VTAB
         CPI     1AH             ; ^Z
         JZ      VCLS
+        CPI     0BH             ; ^K
+        JZ      VUP
+        CPI     0CH             ; ^L
+        JZ      VADV            ; Advance without writing
+        CPI     1EH             ; ^^
+        JZ      VHOME
         CPI     ' '
         JC      VDONE           ; Ignore other control chars
         MOV     M,A             ; Store printable char
@@ -185,6 +198,16 @@ VBS:
         DCX     H
         JMP     VDONE
 
+VUP:
+        LXI     D,0-VIDEO_COLS  ; Up one line
+        DAD     D
+        MOV     A,H             ; Above the framebuffer?
+        CPI     VIDEO_BASE / 256
+        JNC     VDONE           ; No
+        LXI     D,VIDEO_COLS    ; Top row: stay put
+        DAD     D
+        JMP     VDONE
+
 ;--------------------------------------------------------
 ; VESCS - Next byte of an escape sequence
 ;--------------------------------------------------------
@@ -196,6 +219,10 @@ VESCS:
         JZ      VROW
         JNC     VCOL            ; VES_COL
         MOV     A,C             ; Char after ESC
+        CPI     '='             ; ADM-3A cursor address:
+        JNZ     VESC1           ; same as ESC Y
+        MVI     A,'Y'
+VESC1:
         CPI     'Y'
         JZ      VSETS           ; Cursor address follows
         CPI     'H'
