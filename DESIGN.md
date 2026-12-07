@@ -1,6 +1,6 @@
 # JX Monitor -- Design Specification
 
-## Version 0.4
+## Version 0.10
 
 This document defines the architecture of JX, an interactive machine-language monitor for Intel 8080 computers.
 
@@ -89,7 +89,14 @@ CODE_END-xxxx    Free RAM (above the monitor, if any)
 
 Because the code above `BIOS_BASE` may live in read-only memory, all
 mutable state is kept out of it and placed in a separate RAM segment
-at `DATA_BASE` (default `0100H`) instead. `BIOS_BASE` can sit anywhere
+at `DATA_BASE` (default `0100H`) instead. The data segment can also sit
+above the stack. `config.mk.rom` puts it at `CB00H`, the top page of low RAM
+just below the framebuffer, with the stack below it. That keeps it out of a
+CP/M TPA (see 3.4) and needs only one contiguous RAM block (`0000H`-`CBFFH`,
+e.g. an FDC+ rev C). `D000H`, above the framebuffer, also works where there is
+RAM there. Free RAM below the monitor then starts at `0100H`, and `MEMPROBE`
+skips the data pages. The `m` command lists the span between the framebuffer and
+the ROM only if a probe finds RAM there. `bios.asm` calls this layout `DATA_HI` (`DATA_BASE >= STACK_TOP`). `BIOS_BASE` can sit anywhere
 in the address space that the target hardware allows - not only at
 the top of RAM - so free RAM can exist both below and above the
 monitor's code window. `MEMPROBE`/`PRMMAP` (in `bios.asm`) and the `m`
@@ -127,10 +134,25 @@ jump table at the start of the monitor's code:
 | BIOS_BASE+6  | CONST   | Console status |
 | BIOS_BASE+9  | GETCHAR | Blocking read |
 | BIOS_BASE+12 | PUTCHAR | Dual (serial+video) output |
+| BIOS_BASE+15 | VOUT    | Video-only output, character in C (CP/M convention) |
+| BIOS_BASE+18 | VINIT   | Reset VDM-1, clear screen, home cursor (CP/M convention) |
 
 `BIOS_BASE+0` must always be a full cold-boot entry point, since a
 hardware reset-vector redirect (like Jump-Start) lands there directly
 and expects serial/video hardware to be initialized.
+
+The table is an interface: other software calls these addresses, so
+entries may be added at the end but never moved or removed.
+
+`VOUT` and `VINIT` let an OS running next to the ROM use the VDM-1 driver
+(VT52 escapes, cursor, scrolling) without its own copy. lifeboat-vdm's
+CP/M USER AREA does this. They follow the CP/M register convention:
+character in C, BC/DE/HL preserved, A destroyed. The driver's state (`V_PTR`,
+`V_ESC`) lives in the monitor's data segment, so the OS must leave
+`DATA_BASE`..`DATA_END` alone. With `DATA_BASE=0CB00H` that is above any CP/M
+up to 50K (Lifeboat `MSIZE` ≤ 50). The OS should call `VINIT` at cold boot, because the ROM's own boot code
+may never have run (e.g. CP/M started from a boot PROM). In a build without
+video, both entries simply return.
 
 ---
 
@@ -225,10 +247,17 @@ All addresses and byte values are entered in hexadecimal. The parser accepts 1-4
 
 | Routine | Function |
 |---------|----------|
-| V_INIT | Clear screen, reset cursor to (0,0) |
-| V_PUTCH | Write character at cursor, advance cursor, handle CR/LF/BS/TAB |
+| V_INIT | Reset the VDM-1 control port, then V_CLEAR |
+| V_PUTCH | Write character at cursor, advance cursor, handle CR/LF/BS/TAB, `^Z` and VT52 escapes |
 | V_SCROLL | Copy 15 rows up (960 bytes), clear row 16 |
-| V_CLEAR | Fill framebuffer with spaces |
+| V_CLEAR | Fill framebuffer with spaces, home and draw the cursor, cancel any pending escape |
+
+The cursor is a framebuffer pointer (`V_PTR`): column = `L AND 3FH`, CR = `L AND 0C0H`, LF = +64. This
+needs the VDM-1's fixed 64-column geometry and a 64-byte-aligned `VIDEO_BASE`. The cell under the
+cursor has bit 7 set (inverse video). V_PUTCH clears that bit on entry and sets it again on exit.
+Escape state is one byte (`V_ESC`): 0 = none, `1BH` = ESC seen, `'Y'` = row byte next, `'Z'` =
+column byte next. Handled: `ESC Y r c`, `ESC H`, `ESC E`, `ESC J`, `ESC K`; other `ESC x` pairs are
+swallowed. The driver was ported from the lifeboat-vdm Lifeboat CP/M USER AREA.
 
 ### 6.3 Conditional Compilation
 
@@ -344,6 +373,7 @@ src/
 | 0.2 | 2026-01-31 | Added CCP, BDOS, assembly library |
 | 0.3 | 2026-02-13 | Rewrite as flat monitor OS; removed CP/M layers |
 | 0.4 | 2026-02-19 | Added I/O port commands (in/out), Intel HEX loader, VDM-1 video |
+| 0.10 | 2026-12-07 | VDM-1: VT52 escapes, `^Z`, block cursor; ROM jump table exports the video driver (BIOS_BASE+15/+18) for CP/M; ROM data segment at CB00H |
 
 ---
 

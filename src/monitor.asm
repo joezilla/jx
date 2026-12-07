@@ -379,8 +379,13 @@ DO_TEST:
 TST_DEF:
         IF BIOS_BASE
         ; ROM-capable layout: test free RAM below monitor
-        ; (after the mutable data segment)
+        ; (after the mutable data segment when it sits low,
+        ; else from just above Page Zero)
+        IF DATA_HI
+        LXI     H,0100H
+        ELSE
         LXI     H,DATA_END
+        ENDIF
         SHLD    TST_SADR
         LXI     H,BIOS_BASE-1
         SHLD    TST_EADR
@@ -592,18 +597,22 @@ MEM_KP:
         LXI     H,MSG_MFRL
         CALL    PRINTS
         IF BIOS_BASE
+        IF DATA_HI
+        LXI     H,0100H
+        ELSE
         LXI     H,DATA_END
+        ENDIF
         CALL    PRHEX16
         MVI     A,'-'
         CALL    PUTCHAR
-        IF VIDEO_BASE
-        IF VIDEO_BASE < BIOS_BASE
-        LXI     H,VIDEO_BASE-1
+        IF DATA_HI
+        IF DATA_BASE < FREE1_LIM
+        LXI     H,DATA_BASE-1   ; data segment ends the span
         ELSE
-        LXI     H,BIOS_BASE-1
+        LXI     H,FREE1_LIM-1
         ENDIF
         ELSE
-        LXI     H,BIOS_BASE-1
+        LXI     H,FREE1_LIM-1
         ENDIF
         CALL    PRHEX16
         ELSE
@@ -652,9 +661,23 @@ MEM_KP:
         IF VIDEO_BASE < BIOS_BASE
         IF VID_END < BIOS_BASE
         ; framebuffer below the ROM: report the gap between them
+        ; (minus the data segment, when it sits at the start of it),
+        ; but only if there is RAM there - many machines have none
+        ; (e.g. an FDC+ rev C providing one block 0000H-CBFFH)
+        IF DATA_BASE = VID_END
+        LXI     H,DATA_END
+        ELSE
+        LXI     H,VID_END
+        ENDIF
+        CALL    RAMCHK
+        JNZ     MEM_NOGAP
         LXI     H,MSG_MFRL
         CALL    PRINTS
+        IF DATA_BASE = VID_END
+        LXI     H,DATA_END
+        ELSE
         LXI     H,VID_END
+        ENDIF
         CALL    PRHEX16
         MVI     A,'-'
         CALL    PUTCHAR
@@ -662,6 +685,7 @@ MEM_KP:
         CALL    PRHEX16
         LXI     H,MSG_MFRR
         CALL    PRINTS
+MEM_NOGAP:
         ENDIF
         IF ROM_END
         LXI     H,MSG_MFRL
@@ -707,6 +731,24 @@ MEM_KP:
         ENDIF
 
         JMP     MONITOR
+
+;========================================================
+; RAMCHK - Is the byte at HL RAM?
+;========================================================
+; Writes the complement, reads it back, restores the byte
+; (the same test MEMPROBE uses).
+; Input:  HL = address
+; Output: Z set if RAM
+; Destroys: A, B
+;========================================================
+RAMCHK:
+        MOV     A,M
+        MOV     B,A
+        CMA
+        MOV     M,A
+        CMP     M
+        MOV     M,B             ; Restore (no flags affected)
+        RET
 
 ;========================================================
 ; DO_LOAD - Load Intel HEX via serial port
@@ -1047,10 +1089,7 @@ DO_CLS:
         MVI     A,'H'
         CALL    PUTCHAR
         IF VIDEO_BASE
-        CALL    V_CLEAR
-        XRA     A
-        STA     V_CURROW
-        STA     V_CURCOL
+        CALL    V_CLEAR         ; Clear, home and redraw cursor
         ENDIF
         JMP     MONITOR
 

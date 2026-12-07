@@ -1,0 +1,191 @@
+#!/usr/bin/expect -f
+#========================================================
+# Test: VDM-1 driver (VT52 escapes, ^Z, cursor, scroll)
+#========================================================
+# config.mk.sim builds with VIDEO_BASE=CC00H, and cpmsim
+# has plain RAM there, so the driver runs and its output
+# can be read back. Anything the monitor prints also goes
+# to the framebuffer, so a small program (poked in with
+# "w") sends a test string through PUTCHAR, then copies
+# the framebuffer to 9000H before returning to the
+# monitor via WBOOT. The copy is what gets dumped.
+#========================================================
+
+source [file dirname [info script]]/harness.exp
+
+set VBASE 0x9000                ;# framebuffer copy
+set STR   0x8100                ;# test string
+set ESC   27
+
+# --- Symbol addresses from the listing ---
+set lis "$project_dir/src/bios/bios.lis"
+set fp [open $lis r]
+set listing [read $fp]
+close $fp
+foreach sym {PUTCHAR WBOOT BJMP_VOUT BJMP_VINIT} {
+    if {[regexp "\\m$sym\[ \t\]+(\[0-9a-f\]{4})\\M" $listing -> addr]} {
+        scan $addr %x sa($sym)
+    } elseif {$sym in {PUTCHAR WBOOT}} {
+        puts "ERROR: $sym not found in $lis"
+        exit 1
+    }
+}
+
+# write_bytes - poke a list of byte values with "w", 16 per command
+proc write_bytes {addr bytes} {
+    for {set i 0} {$i < [llength $bytes]} {incr i 16} {
+        set chunk [lrange $bytes $i [expr {$i + 15}]]
+        set cmd [format "w %04X" [expr {$addr + $i}]]
+        foreach b $chunk { append cmd [format " %02X" $b] }
+        capture_until_prompt $cmd
+    }
+}
+
+# load_screen - dump the framebuffer copy into the global array scr
+# ("d" prints whole 16-byte lines, so one dump of all 1K is simplest)
+proc load_screen {} {
+    global VBASE scr
+    array unset scr
+    set out [capture_until_prompt [format "d %04X %04X" $VBASE [expr {$VBASE + 1023}]]]
+    foreach line [split $out "\n"] {
+        if {[regexp -nocase {^([0-9A-F]{4}):((?:\s+[0-9A-F]{2}){16})} [string trim $line] -> a bytes]} {
+            scan $a %x base
+            set i 0
+            foreach b $bytes { set scr([expr {$base - $VBASE + $i}]) [string toupper $b]; incr i }
+        }
+    }
+}
+
+# cell - one byte of the framebuffer copy at (row, col), as hex
+proc cell {row col} {
+    global scr
+    set k [expr {$row * 64 + $col}]
+    if {[info exists scr($k)]} { return $scr($k) }
+    return "??"
+}
+
+# row_text - the first n cells of a row as text ('.' for non-printables)
+proc row_text {row n} {
+    set s ""
+    for {set c 0} {$c < $n} {incr c} {
+        scan [cell $row $c] %x b
+        if {$b >= 32 && $b < 127} { append s [format %c $b] } else { append s "." }
+    }
+    return $s
+}
+
+# rc - the two VT52 address bytes for (row, col)
+proc rc {row col} { return [list [expr {$row + 32}] [expr {$col + 32}]] }
+
+# str - a string as a list of byte values
+proc str {s} {
+    set l {}
+    foreach ch [split $s ""] { lappend l [scan $ch %c] }
+    return $l
+}
+
+# run_string - send bytes through PUTCHAR, copy the screen to 9000H
+# copy_and_return - code that copies the screen to 9000H, then JMP WBOOT
+proc copy_and_return {at} {
+    global sa
+    set loop [expr {$at + 6}]
+    return [list 0x21 0x00 0xCC 0x11 0x00 0x90 \
+        0x7E 0x12 0x23 0x13 0x7C 0xFE 0xD0 \
+        0xC2 [expr {$loop & 0xFF}] [expr {$loop >> 8}] \
+        0xC3 [expr {$sa(WBOOT) & 0xFF}] [expr {$sa(WBOOT) >> 8}]]
+}
+
+proc run_string {bytes} {
+    global STR sa
+    write_bytes $STR [concat $bytes 0]
+    # 8000  LXI H,STR    / loop: MOV A,M / ORA A / JZ done
+    # 8008  PUSH H / CALL PUTCHAR / POP H / INX H / JMP loop
+    # 8011  done: LXI H,CC00H / LXI D,9000H
+    # 8017  copy: MOV A,M / STAX D / INX H / INX D
+    # 801B  MOV A,H / CPI D0H / JNZ copy / JMP WBOOT
+    set prog [list \
+        0x21 [expr {$STR & 0xFF}] [expr {$STR >> 8}] \
+        0x7E 0xB7 0xCA 0x11 0x80 \
+        0xE5 0xCD [expr {$sa(PUTCHAR) & 0xFF}] [expr {$sa(PUTCHAR) >> 8}] \
+        0xE1 0x23 0xC3 0x03 0x80 \
+        0x21 0x00 0xCC 0x11 0x00 0x90 \
+        0x7E 0x12 0x23 0x13 \
+        0x7C 0xFE 0xD0 0xC2 0x17 0x80 \
+        0xC3 [expr {$sa(WBOOT) & 0xFF}] [expr {$sa(WBOOT) >> 8}]]
+    write_bytes 0x8000 $prog
+    capture_until_prompt "g 8000"
+    load_screen
+}
+
+boot
+
+#--------------------------------------------------------
+# Run 1: escapes, clamping and the cursor
+#--------------------------------------------------------
+set s {}
+lappend s 0x1A                                          ;# ^Z: clear, home
+set s [concat $s [str "AB"]]                            ;# row 0
+set s [concat $s $ESC 89 [rc 5 10] [str "X"]]           ;# ESC Y 5,10
+set s [concat $s $ESC 89 [rc 2 70] [str "C"]]           ;# col past edge -> col 0
+set s [concat $s $ESC 72 [str "h"]]                     ;# ESC H
+set s [concat $s $ESC 89 [rc 7 0] [str "KEEPxxxx"]]
+set s [concat $s $ESC 89 [rc 7 4] $ESC 75]              ;# ESC K at 7,4
+set s [concat $s $ESC 81 [str "q"]]                     ;# ESC Q swallowed
+set s [concat $s $ESC 89 [rc 12 0] [str "JJJJ"] 13 10 [str "ZZ"]]
+set s [concat $s $ESC 89 [rc 12 2] $ESC 74]             ;# ESC J at 12,2
+set s [concat $s $ESC 89 [rc 20 3] [str "R"]]           ;# row past bottom -> 15
+run_string $s
+
+assert_eq [row_text 0 3]  "hB " "ESC H homes; ^Z cleared the screen"
+assert_eq [cell 5 10]     "58"  "ESC Y 5,10 places X"
+assert_eq [cell 2 0]      "43"  "ESC Y with column past edge stays at column 0"
+assert_eq [row_text 7 9]  "KEEPq    " "ESC K erases to end of line; ESC Q swallowed"
+assert_eq [row_text 12 5] "JJ   " "ESC J erases the rest of the row"
+assert_eq [cell 13 0]     "20"  "ESC J erases following rows"
+assert_eq [cell 15 3]     "52"  "ESC Y row past bottom goes to the last row"
+assert_eq [cell 15 4]     "A0"  "Cursor is an inverse space after the last char"
+assert_eq [cell 15 3]     "52"  "Previous cursor cell has bit 7 cleared"
+
+#--------------------------------------------------------
+# Run 2: writing the bottom-right cell wraps and scrolls
+#--------------------------------------------------------
+set s {}
+lappend s 0x1A
+set s [concat $s [str "TOP"]]
+set s [concat $s $ESC 89 [rc 1 0] [str "SECOND"]]
+set s [concat $s $ESC 89 [rc 15 63] [str "W"]]
+run_string $s
+
+assert_eq [row_text 0 6]  "SECOND" "Scroll moves row 1 to row 0"
+assert_eq [cell 14 63]    "57"  "Bottom-right char scrolls up to row 14"
+assert_eq [cell 15 0]     "A0"  "Cursor lands at column 0 of a blank last row"
+assert_eq [cell 15 63]    "20"  "Last row is blank after the scroll"
+
+#--------------------------------------------------------
+# Run 3: the ROM jump-table entries for an external OS
+#--------------------------------------------------------
+# ROM-layout builds only (BIOS_BASE > 0), e.g. config.mk.sim.rom.
+# BJMP_VINIT then BJMP_VOUT with C='Q'; BC, DE and HL must come
+# back unchanged (CP/M register convention). They are saved to
+# 8200H as HL, DE, BC.
+if {[info exists sa(BJMP_VOUT)]} {
+    capture_until_prompt "w CC00 41 42 43"           ;# junk for VINIT to clear
+    set prog [list \
+        0x01 0x51 0x12  0x11 0x56 0x34  0x21 0x9A 0x78 \
+        0xCD [expr {$sa(BJMP_VINIT) & 0xFF}] [expr {$sa(BJMP_VINIT) >> 8}] \
+        0xCD [expr {$sa(BJMP_VOUT) & 0xFF}] [expr {$sa(BJMP_VOUT) >> 8}] \
+        0x22 0x00 0x82  0xEB  0x22 0x02 0x82 \
+        0x60 0x69  0x22 0x04 0x82]
+    set prog [concat $prog [copy_and_return [expr {0x8000 + [llength $prog]}]]]
+    write_bytes 0x8000 $prog
+    capture_until_prompt "g 8000"
+    load_screen
+    assert_eq [row_text 0 3] "Q. " "BJMP_VINIT clears, BJMP_VOUT writes at home"
+    assert_eq [cell 0 1]     "A0"  "BJMP_VOUT leaves the cursor after the char"
+    set out [capture_until_prompt "d 8200 8205"]
+    assert_contains $out "8200: 9A 78 56 34 51 12" "BJMP_VOUT/VINIT preserve HL, DE, BC"
+} else {
+    puts "  skip: BJMP_VOUT/BJMP_VINIT (not a ROM-layout build)"
+}
+
+cleanup

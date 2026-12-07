@@ -139,7 +139,16 @@ BAN_PRN1:
 MSG_BAN_VER:
         DB      0DH,0AH
         DB      'JX/8080 Version '
-        DB      '0'+VER_MAJOR,'.','0'+VER_MINOR
+        ; Each part prints as one or two decimal digits (0.9,
+        ; 0.10, ...); a lone '0'+VER_MINOR would print 10 as ':'.
+        IF 9 < VER_MAJOR
+        DB      '0'+VER_MAJOR/10
+        ENDIF
+        DB      '0'+VER_MAJOR-(VER_MAJOR/10)*10,'.'
+        IF 9 < VER_MINOR
+        DB      '0'+VER_MINOR/10
+        ENDIF
+        DB      '0'+VER_MINOR-(VER_MINOR/10)*10
         DB      0                       ; build stamp follows
 
 ; MSG_BAN_BUILD - generated per build by the Makefile

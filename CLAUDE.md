@@ -43,12 +43,16 @@ ACIA, VDM-1, EPROM socket — so it does catch wrong ports, wrong ROM base, and
 card/config mismatches. It is the primary way to test `config.mk.rom` builds
 short of burning an EPROM.
 
-Reach it through its MCP server (`mcp__bitsby8__*` tools) or the REST API
-(`Authorization: Bearer <api-key>`; OpenAPI at `/api/docs`).
+Reach it through its MCP server (`mcp__fdcplus__*` tools) or the REST API
+(`Authorization: Bearer <api-key>`; Swagger UI at `/api/docs`, the OpenAPI JSON at
+`/api/docs.json`). A transient instance from an *inline* profile cannot carry a
+ROM image (the server does not base64-decode it), so ROM builds go through a
+stored profile and a burn.
 
 The profile for this project is **JX Monitor ROM Test - 88-2SIOJP**: 8080 with
-reset vector `E000H` (stands in for the board's Jump-Start), RAM at `0000H`
-(51K) and `D000H` (4K), VDM-1 at `CC00H`/port `C8H`, an 8K EPROM card at
+reset vector `E000H` (stands in for the board's Jump-Start), one RAM block
+`0000H`-`CBFFH` (51K, as an FDC+ rev C provides; no RAM at `D000H` since
+v1.0.3, so the build must not depend on it), VDM-1 at `CC00H`/port `C8H`, an 8K EPROM card at
 `E000H`, a `mits-88-2sio` card at basePort `10H`, and (since v1.0.13) a
 `mits-88-dcdd` floppy controller at basePort `08H` for testing the `b`
 command. Mount a boot disk on drive 0 with `mount_disk` before booting an
@@ -73,7 +77,7 @@ footprint), `list_machine_profiles`, `list_machine_instances`.
 builds, a self-checksum:
 
 ```
-JX/8080 Version 0.9 ged6170c+ 260821.0154
+JX/8080 Version 0.10 ged6170c+ 260821.0154
 SIO 11/10 RX=01 TX=02 6850  CK=4463
 ```
 

@@ -70,7 +70,7 @@ values are hexadecimal.
 Scanning: *************
 Memory: 54KB
 
-JX/8080 Version 0.9 gf6c005f+ 260826.1448
+JX/8080 Version 0.10 gf6c005f+ 260826.1448
 SIO 11/10 RX=01 TX=02 6850  CK=410F
 Video: VDM-1 64x16 at CC00
 
@@ -215,6 +215,14 @@ live at address 0000H -- see "ROM / EPROM Builds" below and
 
 Programs loaded at 0100H can return to the monitor via `JMP 0000H`.
 
+A ROM build also exports the VDM-1 driver through its jump table
+(`BIOS_BASE+15` video output, `BIOS_BASE+18` video init, CP/M register
+convention). That lets a CP/M BIOS use it instead of carrying its own
+driver. `config.mk.rom` keeps the monitor's data at `CB00H`, just below the
+framebuffer and above a CP/M of up to 50K, for this reason. The whole system then
+needs one RAM block, `0000H`-`CBFFH`.
+See `DESIGN.md` section 3.4.
+
 ## Hardware
 
 ### Serial Console
@@ -232,7 +240,18 @@ The 8251 and 6850 have opposite RX/TX mask bit assignments. Both are auto-initia
 ### Video Display
 - Processor Technology VDM-1 (optional, enabled by default)
 - 64 columns x 16 rows, memory-mapped at CC00H-CFFFH by default (`VIDEO_BASE`)
-- Software scrolling, cursor tracking
+- Software scrolling, block cursor (inverse video), `^Z` clears the screen
+- VT52/H19 escape sequences, so a remote host seen through `term` can drive the screen:
+
+  | Sequence | Action |
+  |---|---|
+  | `ESC Y` row+32 col+32 | Move the cursor (a row past 15 goes to row 15; a column past 63 leaves the cursor at column 0) |
+  | `ESC H` | Home |
+  | `ESC E` | Clear the screen and home |
+  | `ESC J` | Erase to end of screen |
+  | `ESC K` | Erase to end of line |
+
+  Other `ESC x` pairs are swallowed. VT100/ANSI (`ESC [`) is not supported.
 - All monitor output goes to both serial and video simultaneously
 
 ### ROM / EPROM Builds
@@ -313,9 +332,8 @@ A machine profile assembles the cards. The ROM build is exercised by
 | Card | Config |
 |------|--------|
 | `cpu` (`i8080-cpu`) | resetVector `E000H` -- stands in for Jump-Start |
-| `ramLow` (`ram-card`) | `0000H`, 51K (covers `DATA_BASE` and the stack) |
+| `ramLow` (`ram-card`) | `0000H`, 51K (covers the stack and `DATA_BASE`); nothing at `D000H` |
 | `video` (`vdm-1-video`) | base `CC00H`, dstatPort `C8H` |
-| `ramMid` (`ram-card`) | `D000H`, 4K |
 | `eeprom` (`eprom-card`) | base `E000H`, 8K (the 2764/28C64 window) |
 | `sio` (`mits-88-2sio`) | basePort `10H` -- status `10H`/`12H`, data `11H`/`13H` |
 | `dcdd` (`mits-88-dcdd`) | basePort `08H` -- status/select `08H`, sector/command `09H`, data `0AH` |
@@ -337,7 +355,7 @@ question that actually comes up when burning an EPROM or uploading to a
 virtual machine: *are these the bytes I just built?*
 
 ```
-JX/8080 Version 0.9 ged6170c+ 260821.0154
+JX/8080 Version 0.10 ged6170c+ 260821.0154
 SIO 11/10 RX=01 TX=02 6850  CK=4463
 ```
 
@@ -352,7 +370,7 @@ SIO 11/10 RX=01 TX=02 6850  CK=4463
 
 ```
 $ make CONFIG=config.mk.rom
-  Build:      0.9 ged6170c+ 260821.0154
+  Build:      0.10 ged6170c+ 260821.0154
   Checksum:   4463  (banner shows CK=)
 ```
 
@@ -398,7 +416,7 @@ OpenAPI docs at `/api/docs`.
 A healthy boot on the profile above:
 
 ```
-JX/8080 Version 0.9
+JX/8080 Version 0.10
 SIO 11/10 RX=01 TX=02 6850
 Video: VDM-1 64x16 at CC00
   E000-F3EE  Monitor
