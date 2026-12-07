@@ -1047,10 +1047,7 @@ DO_CLS:
         MVI     A,'H'
         CALL    PUTCHAR
         IF VIDEO_BASE
-        CALL    V_CLEAR
-        XRA     A
-        STA     V_CURROW
-        STA     V_CURCOL
+        CALL    V_CLEAR         ; Clear, home and redraw cursor
         ENDIF
         JMP     MONITOR
 

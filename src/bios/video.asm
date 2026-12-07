@@ -4,9 +4,35 @@
 ; Memory-mapped character display driver for the
 ; Processor Technology VDM-1.
 ;
-; 64 columns x 16 rows = 1024 bytes at C000H-C3FFH.
+; 64 columns x 16 rows = 1024 bytes at VIDEO_BASE.
 ; Pure memory-mapped framebuffer (write ASCII bytes
 ; directly). No hardware scrolling - software scroll.
+;
+; Handles printable characters (wrap at column 64), CR,
+; LF, BS, TAB (every 8 columns), ^Z (1AH: clear screen
+; and home), a block cursor (bit 7 = inverse video on the
+; cursor cell), and the VT52/H19 escape sequences:
+;
+;   ESC Y row+32 col+32   Cursor to row, col
+;   ESC H                 Home
+;   ESC E                 Clear screen and home
+;   ESC J                 Erase to end of screen
+;   ESC K                 Erase to end of line
+;
+; Other ESC x pairs are swallowed. A row past the bottom
+; goes to the last row; a column past the right edge
+; leaves the cursor at column 0 of the addressed row, so
+; nothing is ever written outside the framebuffer.
+;
+; The cursor is kept as a framebuffer pointer (V_PTR)
+; rather than a row/column pair: column = L AND 3FH,
+; CR = L AND 0C0H, LF = +64. This relies on the VDM-1's
+; fixed geometry: VIDEO_COLS must be 64 and VIDEO_BASE
+; must be 64-byte aligned (a VDM-1 always sits on a 1K
+; boundary).
+;
+; Ported from the lifeboat-vdm Lifeboat CP/M USER AREA
+; driver.
 ;
 ; The video base address is configurable via VIDEO_BASE.
 ; Set VIDEO_BASE=0 to disable video support entirely.
@@ -36,7 +62,15 @@ VIDEO_ROWS      EQU     16      ; VDM-1: 16 rows
 
 ; Derived constants
 VIDEO_SIZE      EQU     VIDEO_COLS * VIDEO_ROWS
-LAST_ROW_ADDR   EQU     VIDEO_BASE + (VIDEO_COLS * (VIDEO_ROWS - 1))
+; Page just past the framebuffer. Only ever compared for
+; equality, so a framebuffer ending at FFFFH (page wraps
+; to 00H) still works.
+VIDEO_EPG       EQU     (VIDEO_BASE / 256 + VIDEO_SIZE / 256) AND 0FFH
+
+; Escape states held in V_ESC (0 = none)
+VES_ESC         EQU     1BH     ; ESC seen
+VES_ROW         EQU     'Y'     ; ESC Y seen: row byte next
+VES_COL         EQU     'Z'     ; Row seen: column byte next
 
 ;========================================================
 ; Video state variables
@@ -47,214 +81,241 @@ LAST_ROW_ADDR   EQU     VIDEO_BASE + (VIDEO_COLS * (VIDEO_ROWS - 1))
 ; and directly by the standalone BASIC builds (which have no
 ; such split). Callers that declare these variables
 ; themselves elsewhere define VIDEO_VARS_EXTERNAL first.
+; V_INIT sets both, so neither needs an initial value.
 ;========================================================
         IFNDEF VIDEO_VARS_EXTERNAL
-V_CURROW:       DB      0       ; Current cursor row (0-15)
-V_CURCOL:       DB      0       ; Current cursor column (0-63)
+V_PTR:          DW      VIDEO_BASE      ; Cursor cell address
+V_ESC:          DB      0               ; Escape state
         ENDIF
 
 ;========================================================
 ; V_INIT - Initialize video display
 ;========================================================
-; Clears screen and homes cursor.
-; Destroys: A, B, C, D, E, H, L
+; Resets the VDM-1 control register (no scroll offset),
+; clears the screen, homes the cursor and clears any
+; pending escape sequence.
+; Destroys: A, H, L
 ;========================================================
 V_INIT:
         IF VIDEO_BASE
         XRA     A
         OUT     VIDEO_CTRL      ; Initialize VDM-1 control register
-        CALL    V_CLEAR
-        XRA     A
-        STA     V_CURROW
-        STA     V_CURCOL
         ENDIF
-        RET
+        ; Fall through into V_CLEAR
 
 ;========================================================
-; V_CLEAR - Clear entire screen (fill with spaces)
+; V_CLEAR - Clear screen and home the cursor
 ;========================================================
-; Destroys: A, B, C, H, L
+; Fills the framebuffer with spaces, homes the cursor
+; (and draws it), and clears any pending escape sequence.
+; Destroys: A, H, L
 ;========================================================
 V_CLEAR:
         IF VIDEO_BASE
+        XRA     A
+        STA     V_ESC
         LXI     H,VIDEO_BASE
-        LXI     B,VIDEO_SIZE
-        MVI     A,' '
-VCLR1:
-        MOV     M,A
-        INX     H
-        DCX     B
-        MOV     A,B
-        ORA     C
-        MVI     A,' '           ; Reload space (ORA destroys A)
-        JNZ     VCLR1
-        ENDIF
+        JMP     VEOS            ; Erase all, cursor at home
+        ELSE
         RET
+        ENDIF
 
 ;========================================================
 ; V_PUTCH - Write character at cursor, advance cursor
 ;========================================================
-; Input:  A = character to write
-; Handles: CR, LF, BS, TAB, and printable characters
+; Input:  A = character (bit 7 is ignored)
+; Handles: printable characters, CR, LF, BS, TAB, ^Z and
+;          the VT52 escapes listed in the header.
 ; Destroys: A, B, C, D, E, H, L
 ;========================================================
 V_PUTCH:
         IF VIDEO_BASE
-        ; Handle control characters
+        ANI     7FH             ; Strip parity / inverse bit
+        MOV     C,A             ; C = character
+        LHLD    V_PTR           ; HL = cursor cell
+        MOV     A,M             ; Remove the cursor
+        ANI     7FH
+        MOV     M,A
+        LXI     D,V_ESC         ; Get escape state
+        LDAX    D               ; and reset it to 0
+        MOV     B,A
+        XRA     A
+        STAX    D
+        ORA     B
+        JNZ     VESCS           ; Inside an escape sequence
+        MOV     A,C
+        CPI     1BH             ; ESC
+        JZ      VSETS           ; Start of escape sequence
         CPI     0DH             ; CR
-        JZ      V_CR
+        JZ      VCR
         CPI     0AH             ; LF
-        JZ      V_LF
+        JZ      VLF
         CPI     08H             ; BS
-        JZ      V_BS
+        JZ      VBS
         CPI     09H             ; TAB
-        JZ      V_TAB
-        CPI     20H             ; Below space?
-        RC                      ; Ignore other control chars
+        JZ      VTAB
+        CPI     1AH             ; ^Z
+        JZ      VCLS
+        CPI     ' '
+        JC      VDONE           ; Ignore other control chars
+        MOV     M,A             ; Store printable char
+VADV:
+        INX     H               ; Advance cursor
+        MOV     A,L
+        ANI     VIDEO_COLS-1
+        JNZ     VDONE           ; Still on the same line
+        JMP     VCHK            ; Wrapped: check the bottom
 
-        ; Printable character - write to framebuffer
-        PUSH    PSW             ; Save character
-        CALL    V_CURADDR       ; HL = cursor address in framebuffer
-        POP     PSW
-        MOV     M,A             ; Write character to screen
+VTAB:
+        MOV     A,L             ; Move to column 8n+7
+        ORI     07H
+        MOV     L,A
+        JMP     VADV            ; and advance one
 
-        ; Advance cursor
-        LDA     V_CURCOL
-        INR     A
-        CPI     VIDEO_COLS      ; Past end of line?
-        JC      VPUT2
-        ; Wrap to next line
-        XRA     A               ; Column = 0
-        STA     V_CURCOL
-        JMP     V_LF            ; Line feed (handles scroll)
-VPUT2:
-        STA     V_CURCOL
-        ENDIF
-        RET
+VCR:
+        MOV     A,L             ; Column 0
+        ANI     0FFH-(VIDEO_COLS-1)
+        MOV     L,A
+        JMP     VDONE
 
-;========================================================
-; V_CR - Carriage return (move cursor to column 0)
-;========================================================
-V_CR:
-        IF VIDEO_BASE
-        XRA     A
-        STA     V_CURCOL
-        ENDIF
-        RET
+VBS:
+        MOV     A,L             ; Left one, no erase
+        ANI     VIDEO_COLS-1
+        JZ      VDONE           ; Already at column 0
+        DCX     H
+        JMP     VDONE
 
-;========================================================
-; V_LF - Line feed (move cursor down, scroll if needed)
-;========================================================
-V_LF:
-        IF VIDEO_BASE
-        LDA     V_CURROW
-        INR     A
-        CPI     VIDEO_ROWS      ; Past bottom?
-        JC      VLF2
-        ; Need to scroll
-        CALL    V_SCROLL
-        MVI     A,VIDEO_ROWS-1  ; Stay on last row
-VLF2:
-        STA     V_CURROW
-        ENDIF
-        RET
+;--------------------------------------------------------
+; VESCS - Next byte of an escape sequence
+;--------------------------------------------------------
+; A = escape state (VES_ESC, VES_ROW or VES_COL),
+; C = character, HL = cursor cell.
+;--------------------------------------------------------
+VESCS:
+        CPI     VES_ROW
+        JZ      VROW
+        JNC     VCOL            ; VES_COL
+        MOV     A,C             ; Char after ESC
+        CPI     'Y'
+        JZ      VSETS           ; Cursor address follows
+        CPI     'H'
+        JZ      VHOME
+        CPI     'E'
+        JZ      VCLS
+        CPI     'J'
+        JZ      VEOS
+        CPI     'K'
+        JNZ     VDONE           ; Ignore the rest
+        PUSH    H               ; Erase to end of line
+VEOL:
+        MVI     M,' '
+        INX     H
+        MOV     A,L
+        ANI     VIDEO_COLS-1
+        JNZ     VEOL
+        POP     H
+        JMP     VDONE
 
-;========================================================
-; V_BS - Backspace (move cursor left, don't erase)
-;========================================================
-V_BS:
-        IF VIDEO_BASE
-        LDA     V_CURCOL
-        ORA     A
-        RZ                      ; Already at column 0
-        DCR     A
-        STA     V_CURCOL
-        ENDIF
-        RET
+VROW:
+        MOV     A,C             ; Row + 32
+        SUI     ' '
+        CPI     VIDEO_ROWS
+        JC      VROW1
+        MVI     A,VIDEO_ROWS-1  ; Off screen: last row
+VROW1:
+        MOV     L,A             ; HL = VIDEO_BASE + row*64
+        MVI     H,0
+        DAD     H               ; *2
+        DAD     H               ; *4
+        DAD     H               ; *8
+        DAD     H               ; *16
+        DAD     H               ; *32
+        DAD     H               ; *64
+        LXI     D,VIDEO_BASE
+        DAD     D
+        MVI     A,VES_COL       ; Column comes next
+VSETS:
+        STA     V_ESC           ; Set escape state
+        JMP     VDONE
 
-;========================================================
-; V_TAB - Tab (advance to next 8-column boundary)
-;========================================================
-V_TAB:
-        IF VIDEO_BASE
-        LDA     V_CURCOL
-        ORI     07H             ; Round up to next 8
-        INR     A
+VCOL:
+        MOV     A,C             ; Column + 32
+        SUI     ' '
         CPI     VIDEO_COLS
-        JNC     VTAB2           ; Past end of line
-        STA     V_CURCOL
-        RET
-VTAB2:
-        ; Tab wrapped past end of line
-        XRA     A
-        STA     V_CURCOL
-        JMP     V_LF
+        JNC     VDONE           ; Off screen: stay at column 0
+        ORA     L               ; HL is at column 0 of the row
+        MOV     L,A
+        JMP     VDONE
+
+VHOME:
+        LXI     H,VIDEO_BASE
+        JMP     VDONE
+
+VLF:
+        LXI     D,VIDEO_COLS    ; Down one line
+        DAD     D
+VCHK:
+        MOV     A,H             ; Past the bottom?
+        SUI     VIDEO_BASE / 256
+        CPI     VIDEO_SIZE / 256
+        JC      VDONE           ; No
+        PUSH    H               ; Save new cursor
+        CALL    V_SCROLL
+        POP     H
+        LXI     D,0-VIDEO_COLS  ; Cursor back up one line
+        DAD     D
+        JMP     VDONE
+
+VCLS:
+        LXI     H,VIDEO_BASE    ; Home, then erase all
+VEOS:
+        PUSH    H               ; Erase to end of screen
+        CALL    VFILL
+        POP     H
+VDONE:
+        MOV     A,M             ; Show the cursor
+        ORI     80H
+        MOV     M,A
+        SHLD    V_PTR
         ENDIF
         RET
 
 ;========================================================
 ; V_SCROLL - Scroll screen up one line
 ;========================================================
-; Copies rows 1..15 to rows 0..14, clears last row.
-; Destroys: A, B, C, D, E, H, L
+; Copies rows 1..15 to rows 0..14, clears the last row.
+; Does not move or redraw the cursor (V_PUTCH removes it
+; before scrolling, so no inverse cell is copied).
+; Destroys: A, D, E, H, L
 ;========================================================
 V_SCROLL:
         IF VIDEO_BASE
-        ; Copy row 1 to row 0, row 2 to row 1, etc.
-        LXI     D,VIDEO_BASE                ; Destination (row 0)
-        LXI     H,VIDEO_BASE+VIDEO_COLS     ; Source (row 1)
-        LXI     B,VIDEO_COLS*(VIDEO_ROWS-1) ; Bytes to copy
+        LXI     H,VIDEO_BASE+VIDEO_COLS ; Source (row 1)
+        LXI     D,VIDEO_BASE            ; Destination (row 0)
 VSCL1:
-        MOV     A,M             ; Read from source
-        STAX    D               ; Write to destination
+        MOV     A,M
+        STAX    D
         INX     H
         INX     D
-        DCX     B
-        MOV     A,B
-        ORA     C
+        MOV     A,H
+        CPI     VIDEO_EPG
         JNZ     VSCL1
-
-        ; Clear last row
-        LXI     H,LAST_ROW_ADDR
-        MVI     B,VIDEO_COLS
-        MVI     A,' '
-VSCL2:
-        MOV     M,A
-        INX     H
-        DCR     B
-        JNZ     VSCL2
+        XCHG                    ; HL = start of last row
         ENDIF
-        RET
+        ; Fall through into VFILL
 
-;========================================================
-; V_CURADDR - Calculate framebuffer address of cursor
-;========================================================
-; Output: HL = VIDEO_BASE + (row * VIDEO_COLS) + col
-; Destroys: A, D, E
-;========================================================
-V_CURADDR:
+;--------------------------------------------------------
+; VFILL - Fill with spaces from HL to end of screen
+;--------------------------------------------------------
+; Destroys: A, H, L
+;--------------------------------------------------------
+VFILL:
         IF VIDEO_BASE
-        ; HL = row * 64
-        ; Method: row * 64 = shift left 6 times
-        LDA     V_CURROW
-        MOV     L,A
-        MVI     H,0             ; HL = row
-        DAD     H               ; HL = row*2
-        DAD     H               ; HL = row*4
-        DAD     H               ; HL = row*8
-        DAD     H               ; HL = row*16
-        DAD     H               ; HL = row*32
-        DAD     H               ; HL = row*64
-
-        ; Add column
-        LDA     V_CURCOL
-        MOV     E,A
-        MVI     D,0
-        DAD     D               ; HL = row*64 + col
-
-        ; Add video base
-        LXI     D,VIDEO_BASE
-        DAD     D               ; HL = VIDEO_BASE + offset
+        MVI     M,' '
+        INX     H
+        MOV     A,H
+        CPI     VIDEO_EPG
+        JNZ     VFILL
         ENDIF
         RET
 

@@ -258,9 +258,11 @@ PUTCHAR:
         POP     PSW
         PUSH    PSW
         PUSH    H
-        PUSH    B               ; Save BC (V_SCROLL destroys B)
+        PUSH    D               ; V_PUTCH destroys BC and DE
+        PUSH    B
         CALL    V_PUTCH         ; Video output
         POP     B
+        POP     D
         ENDIF
         POP     H
         POP     PSW
@@ -636,7 +638,7 @@ CODE_END:
 ; image's address span and is meaningless in an EPROM anyway.
 ; With DS, a ROM image contains only the BIOS_BASE..CODE_END
 ; code. Nothing relies on these starting zeroed: BOOT sets
-; DETECTED_MEM after MEMPROBE, V_INIT zeroes the cursor pair,
+; DETECTED_MEM after MEMPROBE, V_INIT sets V_PTR and V_ESC,
 ; DO_LOAD zeroes LD_BCNT/LD_ECNT, FW_UPLOAD initializes the
 ; FW_* counters, and every command writes its own state
 ; before reading it.
@@ -644,8 +646,8 @@ DETECTED_MEM:   DS      2       ; Detected memory top
         IF BIOS_BASE
         ; When BIOS_BASE = 0, video.asm declares these itself
         ; (VIDEO_VARS_EXTERNAL is not set - see its INCLUDE above).
-V_CURROW:       DS      1       ; Video cursor row (0-15)
-V_CURCOL:       DS      1       ; Video cursor column (0-63)
+V_PTR:          DS      2       ; Video cursor cell address
+V_ESC:          DS      1       ; Video escape state (0 = none)
         ENDIF
 CMDPTR:         DS      2       ; Pointer to command string
 ARGPTR:         DS      2       ; Pointer to arguments

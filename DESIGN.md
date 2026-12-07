@@ -225,10 +225,17 @@ All addresses and byte values are entered in hexadecimal. The parser accepts 1-4
 
 | Routine | Function |
 |---------|----------|
-| V_INIT | Clear screen, reset cursor to (0,0) |
-| V_PUTCH | Write character at cursor, advance cursor, handle CR/LF/BS/TAB |
+| V_INIT | Reset the VDM-1 control port, then V_CLEAR |
+| V_PUTCH | Write character at cursor, advance cursor, handle CR/LF/BS/TAB, `^Z` and VT52 escapes |
 | V_SCROLL | Copy 15 rows up (960 bytes), clear row 16 |
-| V_CLEAR | Fill framebuffer with spaces |
+| V_CLEAR | Fill framebuffer with spaces, home and draw the cursor, cancel any pending escape |
+
+The cursor is a framebuffer pointer (`V_PTR`): column = `L AND 3FH`, CR = `L AND 0C0H`, LF = +64. This
+needs the VDM-1's fixed 64-column geometry and a 64-byte-aligned `VIDEO_BASE`. The cell under the
+cursor has bit 7 set (inverse video). V_PUTCH clears that bit on entry and sets it again on exit.
+Escape state is one byte (`V_ESC`): 0 = none, `1BH` = ESC seen, `'Y'` = row byte next, `'Z'` =
+column byte next. Handled: `ESC Y r c`, `ESC H`, `ESC E`, `ESC J`, `ESC K`; other `ESC x` pairs are
+swallowed. The driver was ported from the lifeboat-vdm Lifeboat CP/M USER AREA.
 
 ### 6.3 Conditional Compilation
 

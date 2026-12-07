@@ -232,7 +232,18 @@ The 8251 and 6850 have opposite RX/TX mask bit assignments. Both are auto-initia
 ### Video Display
 - Processor Technology VDM-1 (optional, enabled by default)
 - 64 columns x 16 rows, memory-mapped at CC00H-CFFFH by default (`VIDEO_BASE`)
-- Software scrolling, cursor tracking
+- Software scrolling, block cursor (inverse video), `^Z` clears the screen
+- VT52/H19 escape sequences, so a remote host seen through `term` can drive the screen:
+
+  | Sequence | Action |
+  |---|---|
+  | `ESC Y` row+32 col+32 | Move the cursor (a row past 15 goes to row 15; a column past 63 leaves the cursor at column 0) |
+  | `ESC H` | Home |
+  | `ESC E` | Clear the screen and home |
+  | `ESC J` | Erase to end of screen |
+  | `ESC K` | Erase to end of line |
+
+  Other `ESC x` pairs are swallowed. VT100/ANSI (`ESC [`) is not supported.
 - All monitor output goes to both serial and video simultaneously
 
 ### ROM / EPROM Builds
