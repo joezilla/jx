@@ -84,12 +84,17 @@ SIM_STUB        EQU     0
 ;   which is not defined until that file is INCLUDEd far below.
 ;========================================================
 ; DATA_HI - 1 when the mutable data segment sits above the
-;   stack (e.g. DATA_BASE=0D000H, between the framebuffer and
-;   the ROM window) instead of at the bottom of free RAM. That
-;   keeps the monitor's state - including the video cursor
-;   that a CP/M BIOS reaches through BJMP_VOUT - out of a CP/M
-;   TPA starting at 0100H. Free RAM below then starts at 0100H
-;   and MEMPROBE steps over the data pages instead.
+;   stack (config.mk.rom: DATA_BASE=0CB00H, just below the
+;   framebuffer; 0D000H, above it, also works) instead of at
+;   the bottom of free RAM. That keeps the monitor's state -
+;   including the video cursor that a CP/M BIOS reaches
+;   through BJMP_VOUT - out of a CP/M TPA starting at 0100H.
+;   Free RAM below then starts at 0100H and MEMPROBE steps
+;   over the data pages instead.
+; FREE1_LIM - first address past the low free-RAM span (the
+;   "m" command's first Free line): the framebuffer when it
+;   sits below the ROM window, else the ROM window. A DATA_HI
+;   data segment below it ends the span earlier.
 ;========================================================
 ROM_END         EQU     BIOS_BASE+ROM_SIZE
 
@@ -101,6 +106,16 @@ DATA_HI         EQU     1
         ENDIF
         ELSE
 DATA_HI         EQU     0
+        ENDIF
+
+        IF VIDEO_BASE
+        IF VIDEO_BASE < BIOS_BASE
+FREE1_LIM       EQU     VIDEO_BASE
+        ELSE
+FREE1_LIM       EQU     BIOS_BASE
+        ENDIF
+        ELSE
+FREE1_LIM       EQU     BIOS_BASE
         ENDIF
 
         IF VIDEO_BASE
@@ -123,7 +138,7 @@ VID_END         EQU     VIDEO_BASE+(VIDEO_COLS*VIDEO_ROWS)
 ; using the CP/M register convention: character in C, BC/DE/HL
 ; preserved, A destroyed. The driver keeps its cursor in the
 ; data segment, so such an OS must leave DATA_BASE..DATA_END
-; alone - config.mk.rom puts it at D000H, above a 48K TPA.
+; alone - config.mk.rom puts it at CB00H, above a 48K TPA.
 ; A build without video still has both entries; they return
 ; without doing anything.
 ;

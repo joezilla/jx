@@ -90,10 +90,13 @@ CODE_END-xxxx    Free RAM (above the monitor, if any)
 Because the code above `BIOS_BASE` may live in read-only memory, all
 mutable state is kept out of it and placed in a separate RAM segment
 at `DATA_BASE` (default `0100H`) instead. The data segment can also sit
-above the stack: `config.mk.rom` puts it at `D000H`, between the framebuffer
-and the ROM window, which keeps it out of a CP/M TPA (see 3.4). Free RAM
-below the monitor then starts at `0100H`, and `MEMPROBE` skips the data
-pages. `bios.asm` calls this layout `DATA_HI` (`DATA_BASE >= STACK_TOP`). `BIOS_BASE` can sit anywhere
+above the stack. `config.mk.rom` puts it at `CB00H`, the top page of low RAM
+just below the framebuffer, with the stack below it. That keeps it out of a
+CP/M TPA (see 3.4) and needs only one contiguous RAM block (`0000H`-`CBFFH`,
+e.g. an FDC+ rev C). `D000H`, above the framebuffer, also works where there is
+RAM there. Free RAM below the monitor then starts at `0100H`, and `MEMPROBE`
+skips the data pages. The `m` command lists the span between the framebuffer and
+the ROM only if a probe finds RAM there. `bios.asm` calls this layout `DATA_HI` (`DATA_BASE >= STACK_TOP`). `BIOS_BASE` can sit anywhere
 in the address space that the target hardware allows - not only at
 the top of RAM - so free RAM can exist both below and above the
 monitor's code window. `MEMPROBE`/`PRMMAP` (in `bios.asm`) and the `m`
@@ -146,8 +149,8 @@ entries may be added at the end but never moved or removed.
 CP/M USER AREA does this. They follow the CP/M register convention:
 character in C, BC/DE/HL preserved, A destroyed. The driver's state (`V_PTR`,
 `V_ESC`) lives in the monitor's data segment, so the OS must leave
-`DATA_BASE`..`DATA_END` alone. With `DATA_BASE=0D000H` that is above a 48K
-CP/M. The OS should call `VINIT` at cold boot, because the ROM's own boot code
+`DATA_BASE`..`DATA_END` alone. With `DATA_BASE=0CB00H` that is above any CP/M
+up to 50K (Lifeboat `MSIZE` ≤ 50). The OS should call `VINIT` at cold boot, because the ROM's own boot code
 may never have run (e.g. CP/M started from a boot PROM). In a build without
 video, both entries simply return.
 

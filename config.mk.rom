@@ -109,26 +109,29 @@ BIOS_BASE = 0E000H
 
 # DATA_BASE: RAM address for the monitor's mutable state (cursor
 # position, command buffer, etc.) - kept out of the ROM image.
-# D000H is the RAM between the VDM-1 framebuffer and the ROM window.
-# Keeping it there (rather than at 0100H) keeps it out of a CP/M TPA,
-# so a CP/M BIOS can use the ROM's video driver through BJMP_VOUT /
-# BJMP_VINIT (BIOS_BASE+15/+18) without programs trampling the cursor.
-# Needs RAM at D000H-D0FFH. Set 0100H on a machine without it.
-DATA_BASE = 0D000H
+# CB00H is the top page of low RAM, just below the VDM-1 framebuffer,
+# with the stack below it. Keeping it there (rather than at 0100H) keeps
+# it out of a CP/M TPA (CP/M 48K ends at BFFFH), so a CP/M BIOS can use
+# the ROM's video driver through BJMP_VOUT / BJMP_VINIT (BIOS_BASE+15/+18)
+# without programs trampling the cursor. The whole system then needs one
+# contiguous RAM block, 0000H-CBFFH - e.g. an FDC+ rev C with RAM start
+# 0000H and PROM page CCH (PROM disabled). 0D000H also works, given RAM
+# there. 0100H works everywhere, but CP/M then cannot share the driver.
+DATA_BASE = 0CB00H
 
 # Firmware-update RAM layout (only used when ENABLE_FWUPDATE=1 above).
 # EEPROM_SIZE must match the EEPROM socket window (8K for a 2764/28C64
 # slot). FW_STAGE_BASE/FW_WRITER_BASE just need to sit in free RAM clear
 # of DATA_BASE's variables and BIOS_BASE's code/stack - the defaults
-# below (D000H+ data, 2000H-3FFFH staging, 4000H+ writer, E000H+
+# below (CB00H+ data, 2000H-3FFFH staging, 4000H+ writer, E000H+
 # code) already satisfy that for this config.
 EEPROM_SIZE = 02000H
 FW_STAGE_BASE = 02000H
 FW_WRITER_BASE = 04000H
 
-# STACK_TOP: left blank to auto-compute as BIOS_BASE (stack grows
-# downward into the free RAM below the ROM window).
-STACK_TOP = 0CC00H
+# STACK_TOP: the stack grows down from here. Just below the data
+# segment at DATA_BASE (left blank, it would auto-compute as BIOS_BASE).
+STACK_TOP = 0CB00H
 # ----------------------------------------------
 # Video Configuration
 # ----------------------------------------------

@@ -78,8 +78,8 @@ MEM_SIZE = 64
 # Same relocated placement as config.mk.rom: an 8K-aligned slot clear
 # of Page Zero and VIDEO_BASE.
 BIOS_BASE = 0E000H
-DATA_BASE = 0D000H
-STACK_TOP = 0CC00H
+DATA_BASE = 0CB00H
+STACK_TOP = 0CB00H
 # Firmware-update RAM layout (same as config.mk.rom - see its comment).
 EEPROM_SIZE = 02000H
 FW_STAGE_BASE = 02000H

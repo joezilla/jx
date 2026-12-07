@@ -218,7 +218,9 @@ Programs loaded at 0100H can return to the monitor via `JMP 0000H`.
 A ROM build also exports the VDM-1 driver through its jump table
 (`BIOS_BASE+15` video output, `BIOS_BASE+18` video init, CP/M register
 convention). That lets a CP/M BIOS use it instead of carrying its own
-driver. `config.mk.rom` keeps the monitor's data at `D000H`, out of the CP/M TPA, for this reason.
+driver. `config.mk.rom` keeps the monitor's data at `CB00H`, just below the
+framebuffer and above a CP/M of up to 50K, for this reason. The whole system then
+needs one RAM block, `0000H`-`CBFFH`.
 See `DESIGN.md` section 3.4.
 
 ## Hardware
@@ -330,9 +332,8 @@ A machine profile assembles the cards. The ROM build is exercised by
 | Card | Config |
 |------|--------|
 | `cpu` (`i8080-cpu`) | resetVector `E000H` -- stands in for Jump-Start |
-| `ramLow` (`ram-card`) | `0000H`, 51K (covers the stack) |
+| `ramLow` (`ram-card`) | `0000H`, 51K (covers the stack and `DATA_BASE`); nothing at `D000H` |
 | `video` (`vdm-1-video`) | base `CC00H`, dstatPort `C8H` |
-| `ramMid` (`ram-card`) | `D000H`, 4K (covers `DATA_BASE`) |
 | `eeprom` (`eprom-card`) | base `E000H`, 8K (the 2764/28C64 window) |
 | `sio` (`mits-88-2sio`) | basePort `10H` -- status `10H`/`12H`, data `11H`/`13H` |
 | `dcdd` (`mits-88-dcdd`) | basePort `08H` -- status/select `08H`, sector/command `09H`, data `0AH` |
