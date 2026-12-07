@@ -22,12 +22,13 @@ set lis "$project_dir/src/bios/bios.lis"
 set fp [open $lis r]
 set listing [read $fp]
 close $fp
-foreach sym {PUTCHAR WBOOT} {
-    if {![regexp "\\m$sym\[ \t\]+(\[0-9a-f\]{4})\\M" $listing -> addr]} {
+foreach sym {PUTCHAR WBOOT BJMP_VOUT BJMP_VINIT} {
+    if {[regexp "\\m$sym\[ \t\]+(\[0-9a-f\]{4})\\M" $listing -> addr]} {
+        scan $addr %x sa($sym)
+    } elseif {$sym in {PUTCHAR WBOOT}} {
         puts "ERROR: $sym not found in $lis"
         exit 1
     }
-    scan $addr %x sa($sym)
 }
 
 # write_bytes - poke a list of byte values with "w", 16 per command
@@ -84,6 +85,16 @@ proc str {s} {
 }
 
 # run_string - send bytes through PUTCHAR, copy the screen to 9000H
+# copy_and_return - code that copies the screen to 9000H, then JMP WBOOT
+proc copy_and_return {at} {
+    global sa
+    set loop [expr {$at + 6}]
+    return [list 0x21 0x00 0xCC 0x11 0x00 0x90 \
+        0x7E 0x12 0x23 0x13 0x7C 0xFE 0xD0 \
+        0xC2 [expr {$loop & 0xFF}] [expr {$loop >> 8}] \
+        0xC3 [expr {$sa(WBOOT) & 0xFF}] [expr {$sa(WBOOT) >> 8}]]
+}
+
 proc run_string {bytes} {
     global STR sa
     write_bytes $STR [concat $bytes 0]
@@ -149,5 +160,32 @@ assert_eq [row_text 0 6]  "SECOND" "Scroll moves row 1 to row 0"
 assert_eq [cell 14 63]    "57"  "Bottom-right char scrolls up to row 14"
 assert_eq [cell 15 0]     "A0"  "Cursor lands at column 0 of a blank last row"
 assert_eq [cell 15 63]    "20"  "Last row is blank after the scroll"
+
+#--------------------------------------------------------
+# Run 3: the ROM jump-table entries for an external OS
+#--------------------------------------------------------
+# ROM-layout builds only (BIOS_BASE > 0), e.g. config.mk.sim.rom.
+# BJMP_VINIT then BJMP_VOUT with C='Q'; BC, DE and HL must come
+# back unchanged (CP/M register convention). They are saved to
+# 8200H as HL, DE, BC.
+if {[info exists sa(BJMP_VOUT)]} {
+    capture_until_prompt "w CC00 41 42 43"           ;# junk for VINIT to clear
+    set prog [list \
+        0x01 0x51 0x12  0x11 0x56 0x34  0x21 0x9A 0x78 \
+        0xCD [expr {$sa(BJMP_VINIT) & 0xFF}] [expr {$sa(BJMP_VINIT) >> 8}] \
+        0xCD [expr {$sa(BJMP_VOUT) & 0xFF}] [expr {$sa(BJMP_VOUT) >> 8}] \
+        0x22 0x00 0x82  0xEB  0x22 0x02 0x82 \
+        0x60 0x69  0x22 0x04 0x82]
+    set prog [concat $prog [copy_and_return [expr {0x8000 + [llength $prog]}]]]
+    write_bytes 0x8000 $prog
+    capture_until_prompt "g 8000"
+    load_screen
+    assert_eq [row_text 0 3] "Q. " "BJMP_VINIT clears, BJMP_VOUT writes at home"
+    assert_eq [cell 0 1]     "A0"  "BJMP_VOUT leaves the cursor after the char"
+    set out [capture_until_prompt "d 8200 8205"]
+    assert_contains $out "8200: 9A 78 56 34 51 12" "BJMP_VOUT/VINIT preserve HL, DE, BC"
+} else {
+    puts "  skip: BJMP_VOUT/BJMP_VINIT (not a ROM-layout build)"
+}
 
 cleanup

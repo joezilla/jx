@@ -89,7 +89,11 @@ CODE_END-xxxx    Free RAM (above the monitor, if any)
 
 Because the code above `BIOS_BASE` may live in read-only memory, all
 mutable state is kept out of it and placed in a separate RAM segment
-at `DATA_BASE` (default `0100H`) instead. `BIOS_BASE` can sit anywhere
+at `DATA_BASE` (default `0100H`) instead. The data segment can also sit
+above the stack: `config.mk.rom` puts it at `D000H`, between the framebuffer
+and the ROM window, which keeps it out of a CP/M TPA (see 3.4). Free RAM
+below the monitor then starts at `0100H`, and `MEMPROBE` skips the data
+pages. `bios.asm` calls this layout `DATA_HI` (`DATA_BASE >= STACK_TOP`). `BIOS_BASE` can sit anywhere
 in the address space that the target hardware allows - not only at
 the top of RAM - so free RAM can exist both below and above the
 monitor's code window. `MEMPROBE`/`PRMMAP` (in `bios.asm`) and the `m`
@@ -127,10 +131,25 @@ jump table at the start of the monitor's code:
 | BIOS_BASE+6  | CONST   | Console status |
 | BIOS_BASE+9  | GETCHAR | Blocking read |
 | BIOS_BASE+12 | PUTCHAR | Dual (serial+video) output |
+| BIOS_BASE+15 | VOUT    | Video-only output, character in C (CP/M convention) |
+| BIOS_BASE+18 | VINIT   | Reset VDM-1, clear screen, home cursor (CP/M convention) |
 
 `BIOS_BASE+0` must always be a full cold-boot entry point, since a
 hardware reset-vector redirect (like Jump-Start) lands there directly
 and expects serial/video hardware to be initialized.
+
+The table is an interface: other software calls these addresses, so
+entries may be added at the end but never moved or removed.
+
+`VOUT` and `VINIT` let an OS running next to the ROM use the VDM-1 driver
+(VT52 escapes, cursor, scrolling) without its own copy. lifeboat-vdm's
+CP/M USER AREA does this. They follow the CP/M register convention:
+character in C, BC/DE/HL preserved, A destroyed. The driver's state (`V_PTR`,
+`V_ESC`) lives in the monitor's data segment, so the OS must leave
+`DATA_BASE`..`DATA_END` alone. With `DATA_BASE=0D000H` that is above a 48K
+CP/M. The OS should call `VINIT` at cold boot, because the ROM's own boot code
+may never have run (e.g. CP/M started from a boot PROM). In a build without
+video, both entries simply return.
 
 ---
 

@@ -109,13 +109,18 @@ BIOS_BASE = 0E000H
 
 # DATA_BASE: RAM address for the monitor's mutable state (cursor
 # position, command buffer, etc.) - kept out of the ROM image.
-DATA_BASE = 0100H
+# D000H is the RAM between the VDM-1 framebuffer and the ROM window.
+# Keeping it there (rather than at 0100H) keeps it out of a CP/M TPA,
+# so a CP/M BIOS can use the ROM's video driver through BJMP_VOUT /
+# BJMP_VINIT (BIOS_BASE+15/+18) without programs trampling the cursor.
+# Needs RAM at D000H-D0FFH. Set 0100H on a machine without it.
+DATA_BASE = 0D000H
 
 # Firmware-update RAM layout (only used when ENABLE_FWUPDATE=1 above).
 # EEPROM_SIZE must match the EEPROM socket window (8K for a 2764/28C64
 # slot). FW_STAGE_BASE/FW_WRITER_BASE just need to sit in free RAM clear
 # of DATA_BASE's variables and BIOS_BASE's code/stack - the defaults
-# below (0100H-015AH data, 2000H-3FFFH staging, 4000H+ writer, A000H+
+# below (D000H+ data, 2000H-3FFFH staging, 4000H+ writer, E000H+
 # code) already satisfy that for this config.
 EEPROM_SIZE = 02000H
 FW_STAGE_BASE = 02000H

@@ -83,7 +83,25 @@ SIM_STUB        EQU     0
 ;   VIDEO_COLS/VIDEO_ROWS rather than video.asm's VIDEO_SIZE,
 ;   which is not defined until that file is INCLUDEd far below.
 ;========================================================
+; DATA_HI - 1 when the mutable data segment sits above the
+;   stack (e.g. DATA_BASE=0D000H, between the framebuffer and
+;   the ROM window) instead of at the bottom of free RAM. That
+;   keeps the monitor's state - including the video cursor
+;   that a CP/M BIOS reaches through BJMP_VOUT - out of a CP/M
+;   TPA starting at 0100H. Free RAM below then starts at 0100H
+;   and MEMPROBE steps over the data pages instead.
+;========================================================
 ROM_END         EQU     BIOS_BASE+ROM_SIZE
+
+        IF BIOS_BASE
+        IF DATA_BASE < STACK_TOP
+DATA_HI         EQU     0
+        ELSE
+DATA_HI         EQU     1
+        ENDIF
+        ELSE
+DATA_HI         EQU     0
+        ENDIF
 
         IF VIDEO_BASE
 VID_END         EQU     VIDEO_BASE+(VIDEO_COLS*VIDEO_ROWS)
@@ -94,8 +112,20 @@ VID_END         EQU     VIDEO_BASE+(VIDEO_COLS*VIDEO_ROWS)
 ;========================================================
 ; BIOS Jump Table (for external programs and hardware reset)
 ;========================================================
-; Fixed entry points at BIOS_BASE+0, +3, +6, +9, +12.
+; Fixed entry points at BIOS_BASE+0, +3, ... +18.
 ; Only assembled when BIOS_BASE > 0 (traditional layout).
+; This is an ABI: other software (e.g. a CP/M BIOS) calls
+; these addresses, so entries may be added at the end but
+; never moved or removed.
+;
+; BJMP_VOUT and BJMP_VINIT expose the VDM-1 driver to an OS
+; running alongside the ROM (lifeboat-vdm's CP/M USER AREA),
+; using the CP/M register convention: character in C, BC/DE/HL
+; preserved, A destroyed. The driver keeps its cursor in the
+; data segment, so such an OS must leave DATA_BASE..DATA_END
+; alone - config.mk.rom puts it at D000H, above a 48K TPA.
+; A build without video still has both entries; they return
+; without doing anything.
 ;
 ; BJMP_BOOT at BIOS_BASE+0 is required by boards with a
 ; hardware reset-vector redirect (e.g. the 88-2SIOJP's
@@ -111,6 +141,8 @@ BJMP_WBOOT:     JMP     WBOOT           ; BIOS_BASE+3
 BJMP_CONST:     JMP     CONST           ; BIOS_BASE+6
 BJMP_GETCHAR:   JMP     GETCHAR         ; BIOS_BASE+9
 BJMP_PUTCHAR:   JMP     PUTCHAR         ; BIOS_BASE+12
+BJMP_VOUT:      JMP     VOUT            ; BIOS_BASE+15 (video only, char in C)
+BJMP_VINIT:     JMP     VINIT           ; BIOS_BASE+18 (clear video, home cursor)
         ENDIF
 
 ;========================================================
@@ -269,6 +301,39 @@ PUTCHAR:
         RET
 
 ;========================================================
+; VOUT / VINIT - VDM-1 entry points for an external OS
+;========================================================
+; Reached through BJMP_VOUT / BJMP_VINIT (see the jump
+; table). CP/M register convention.
+; VOUT:  Input: C = character. Video only (no serial).
+; VINIT: Resets the VDM-1, clears the screen, homes the
+;        cursor and cancels any pending escape sequence.
+; Both preserve BC, DE, HL; A is destroyed.
+;========================================================
+        IF BIOS_BASE
+VOUT:
+        IF VIDEO_BASE
+        PUSH    H
+        PUSH    D
+        PUSH    B
+        MOV     A,C
+        CALL    V_PUTCH
+        POP     B
+        POP     D
+        POP     H
+        ENDIF
+        RET
+
+VINIT:
+        IF VIDEO_BASE
+        PUSH    H
+        CALL    V_INIT          ; Destroys A, H, L
+        POP     H
+        ENDIF
+        RET
+        ENDIF
+
+;========================================================
 ; GETCHAR - Read from serial (keyboard)
 ;========================================================
 ; Output: A = character
@@ -295,9 +360,15 @@ GETCHAR:
 ;========================================================
 MEMPROBE:
         IF BIOS_BASE
+        IF DATA_HI
+        ; Data segment is up high: probe from just above Page
+        ; Zero (the data pages are stepped over below)
+        LXI     H,0100H
+        ELSE
         ; ROM-capable layout: probe from first page after the
         ; mutable data segment (below the monitor's ROM window)
         LXI     H,DATA_END
+        ENDIF
         ELSE
         ; Load-at-zero: probe from first page after monitor code
         LXI     H,CODE_END
@@ -355,6 +426,20 @@ MPRBVC:
         JMP     MPRBDN          ; framebuffer ends at top of memory
         ENDIF
 MPRBVV:
+        ENDIF
+
+        IF DATA_HI
+        ; Step over the monitor's own data segment: it is RAM,
+        ; but not free RAM (same treatment as the low layout,
+        ; which simply starts probing above it).
+        CPI     DATA_BASE / 256
+        JC      MPRBDV          ; below the data segment - continue
+        CPI     (DATA_END + 255) / 256
+        JNC     MPRBDV          ; past the data segment - continue
+        MVI     H,(DATA_END + 255) / 256
+        MVI     L,0
+        JMP     MPRBLP
+MPRBDV:
         ENDIF
 
         MOV     A,M             ; Read current value

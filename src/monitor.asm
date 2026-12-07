@@ -379,8 +379,13 @@ DO_TEST:
 TST_DEF:
         IF BIOS_BASE
         ; ROM-capable layout: test free RAM below monitor
-        ; (after the mutable data segment)
+        ; (after the mutable data segment when it sits low,
+        ; else from just above Page Zero)
+        IF DATA_HI
+        LXI     H,0100H
+        ELSE
         LXI     H,DATA_END
+        ENDIF
         SHLD    TST_SADR
         LXI     H,BIOS_BASE-1
         SHLD    TST_EADR
@@ -592,7 +597,11 @@ MEM_KP:
         LXI     H,MSG_MFRL
         CALL    PRINTS
         IF BIOS_BASE
+        IF DATA_HI
+        LXI     H,0100H
+        ELSE
         LXI     H,DATA_END
+        ENDIF
         CALL    PRHEX16
         MVI     A,'-'
         CALL    PUTCHAR
@@ -652,9 +661,14 @@ MEM_KP:
         IF VIDEO_BASE < BIOS_BASE
         IF VID_END < BIOS_BASE
         ; framebuffer below the ROM: report the gap between them
+        ; (minus the data segment, when it sits at the start of it)
         LXI     H,MSG_MFRL
         CALL    PRINTS
+        IF DATA_BASE = VID_END
+        LXI     H,DATA_END
+        ELSE
         LXI     H,VID_END
+        ENDIF
         CALL    PRHEX16
         MVI     A,'-'
         CALL    PUTCHAR
